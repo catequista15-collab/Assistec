@@ -1,0 +1,213 @@
+<!DOCTYPE html><html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SCADA ATS | Supervisão Avançada</title>
+    <style>
+        :root{
+            --on:#2ecc71;
+            --off:#e74c3c;
+            --warn:#f1c40f;
+            --bg:#0b1220;
+            --card:#111b2e;
+            --panel:#0f1a2d;
+            --cmd:#3b82f6;
+            --text:#e5e7eb;
+            --muted:#94a3b8;
+        }*{box-sizing:border-box;}
+    body{
+        margin:0;
+        font-family:Segoe UI, sans-serif;
+        background:var(--bg);
+        color:var(--text);
+        padding:12px;
+    }
+
+    h1{
+        font-size:1.1rem;
+        margin:0 0 10px 0;
+        color:#60a5fa;
+    }
+
+    .topbar{
+        display:flex;
+        gap:10px;
+        margin-bottom:12px;
+    }
+
+    button{
+        border:none;
+        padding:12px;
+        border-radius:10px;
+        font-weight:700;
+        cursor:pointer;
+        transition:.2s;
+    }
+
+    #connect{
+        flex:1;
+        background:#fff;
+        color:#000;
+    }
+
+    #connect.online{
+        background:var(--on);
+        color:#fff;
+    }
+
+    .grid{
+        display:grid;
+        grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
+        gap:10px;
+        margin-bottom:12px;
+    }
+
+    .card{
+        background:var(--card);
+        padding:12px;
+        border-radius:12px;
+        border-left:4px solid #334155;
+        transition:.3s;
+    }
+
+    .card.active{border-left-color:var(--on);}
+    .card.alarm{border-left-color:var(--off); background:#2a1515;}
+
+    .label{
+        font-size:.65rem;
+        color:var(--muted);
+        text-transform:uppercase;
+        font-weight:700;
+    }
+
+    .value{
+        font-size:1.3rem;
+        font-weight:700;
+        margin-top:5px;
+    }
+
+    .panel{
+        background:var(--panel);
+        padding:12px;
+        border-radius:14px;
+        border:1px solid #1f2a44;
+    }
+
+    .btn-group{
+        display:grid;
+        grid-template-columns:1fr 1fr 1fr;
+        gap:10px;
+        margin-top:10px;
+    }
+
+    .cmd{
+        color:#fff;
+    }
+
+    .start{background:var(--on);}
+    .stop{background:var(--off);}
+    .auto{background:var(--cmd);}
+
+    .log{
+        margin-top:10px;
+        font-size:.7rem;
+        color:var(--muted);
+        max-height:120px;
+        overflow:auto;
+        background:#0a1324;
+        padding:8px;
+        border-radius:8px;
+    }
+
+    .status{
+        font-size:.75rem;
+        margin-top:6px;
+        color:var(--warn);
+    }
+</style>
+
+</head>
+<body><h1>SCADA ATS | Supervisão em Tempo Real</h1><div class="topbar">
+    <button id="connect">CONECTAR SISTEMA</button>
+</div><div class="grid">
+    <div class="card"><div class="label">Fase R</div><div id="vr" class="value">0V</div></div>
+    <div class="card"><div class="label">Fase S</div><div id="vs" class="value">0V</div></div>
+    <div class="card"><div class="label">Fase T</div><div id="vt" class="value">0V</div></div>
+    <div class="card"><div class="label">Frequência</div><div id="hz" class="value">0Hz</div></div>
+</div><div class="grid">
+    <div id="sync" class="card"><div class="label">Sincronismo</div><div id="syncTxt" class="value">---</div></div>
+    <div id="breaker" class="card"><div class="label">Disjuntor</div><div id="brkTxt" class="value">---</div></div>
+</div><div class="panel">
+    <div class="label" style="color:var(--warn)">Controle do Gerador</div>
+    <div class="btn-group">
+        <button class="cmd start" onclick="send('START')">START</button>
+        <button class="cmd stop" onclick="send('STOP')">STOP</button>
+        <button class="cmd auto" onclick="send('AUTO')">AUTO</button>
+    </div>
+    <div id="status" class="status">Offline</div>
+    <div id="log" class="log"></div>
+</div><script>
+let characteristic;
+
+const log = (t)=>{
+    const el=document.getElementById('log');
+    el.innerHTML += "<div>"+t+"</div>";
+    el.scrollTop=el.scrollHeight;
+};
+
+const setConn = (ok)=>{
+    const b=document.getElementById('connect');
+    if(ok){b.classList.add('online');b.innerText="ONLINE";}
+    else{b.classList.remove('online');b.innerText="CONECTAR";}
+};
+
+document.getElementById('connect').onclick=async()=>{
+    try{
+        const device=await navigator.bluetooth.requestDevice({
+            filters:[{namePrefix:'GERADOR_'}],
+            optionalServices:['4fafc201-1fb5-459e-8fcc-c5c9c331914b']
+        });
+
+        const server=await device.gatt.connect();
+        const service=await server.getPrimaryService('4fafc201-1fb5-459e-8fcc-c5c9c331914b');
+        characteristic=await service.getCharacteristic('beb5483e-36e1-4688-b7f5-ea07361b26a8');
+
+        await characteristic.startNotifications();
+        characteristic.addEventListener('characteristicvaluechanged',e=>{
+            const data=new TextDecoder().decode(e.target.value);
+            update(data);
+        });
+
+        setConn(true);
+        document.getElementById('status').innerText="Sistema conectado";
+        log("Conectado ao sistema");
+    }catch(e){
+        alert(e);
+    }
+};
+
+async function send(cmd){
+    if(!characteristic)return alert("Sem conexão");
+    if(!confirm("Executar "+cmd+"?"))return;
+
+    await characteristic.writeValue(new TextEncoder().encode(cmd));
+    log("CMD enviado: "+cmd);
+}
+
+function update(raw){
+    const d=raw.split(';');
+    if(d.length<5)return;
+
+    vr.textContent=d[0]+"V";
+    vs.textContent=d[1]+"V";
+    vt.textContent=d[2]+"V";
+    hz.textContent=d[3]+"Hz";
+
+    sync.className=d[4]=="1"?"card active":"card alarm";
+    syncTxt.textContent=d[4]=="1"?"OK":"FALHA";
+
+    breaker.className=d[8]=="0"?"card active":"card alarm";
+    brkTxt.textContent=d[8]=="0"?"FECHADO":"TRIP";
+}
+</script></body>
+</html>
